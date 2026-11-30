@@ -26,7 +26,26 @@ func (s *PostgresStorage) CreateFolder(title string) *model.Folder {
 }
 
 func (s *PostgresStorage) DeleteFolder(folderId int64) bool {
-	_, err := s.db.Exec(`delete from folders where id = $1`, folderId)
+	tx, err := s.db.Begin()
+	if err != nil {
+		log.Print(err)
+		return false
+	}
+	defer tx.Rollback()
+
+	_, err = tx.Exec(`update feeds set folder_id = null where folder_id = $1`, folderId)
+	if err != nil {
+		log.Print(err)
+		return false
+	}
+
+	_, err = tx.Exec(`delete from folders where id = $1`, folderId)
+	if err != nil {
+		log.Print(err)
+		return false
+	}
+
+	err = tx.Commit()
 	if err != nil {
 		log.Print(err)
 	}

@@ -27,7 +27,29 @@ func (s *SQLiteStorage) CreateFolder(title string) *model.Folder {
 }
 
 func (s *SQLiteStorage) DeleteFolder(folderId int64) bool {
-	_, err := s.db.Exec(`delete from folders where id = :id`, sql.Named("id", folderId))
+	tx, err := s.db.Begin()
+	if err != nil {
+		log.Print(err)
+		return false
+	}
+	defer tx.Rollback()
+
+	_, err = tx.Exec(
+		`update feeds set folder_id = null where folder_id = :id`,
+		sql.Named("id", folderId),
+	)
+	if err != nil {
+		log.Print(err)
+		return false
+	}
+
+	_, err = tx.Exec(`delete from folders where id = :id`, sql.Named("id", folderId))
+	if err != nil {
+		log.Print(err)
+		return false
+	}
+
+	err = tx.Commit()
 	if err != nil {
 		log.Print(err)
 	}

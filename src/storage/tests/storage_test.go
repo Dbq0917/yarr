@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	_ "github.com/lib/pq"
 	"github.com/nkanaev/yarr/src/storage"
+	"github.com/nkanaev/yarr/src/storage/model"
 )
 
 func dbtest(t *testing.T, testcase func(t *testing.T, db storage.Storage)) {
@@ -37,6 +39,119 @@ func dbtest(t *testing.T, testcase func(t *testing.T, db storage.Storage)) {
 		t.Run(testname, func(t *testing.T) {
 			testcase(t, db)
 		})
+	}
+}
+
+func TestStartupRepairsDanglingFeedFolders(t *testing.T) {
+	t.Parallel()
+
+	t.Run("sqlite", func(t *testing.T) {
+		url := filepath.Join(t.TempDir(), "test.db")
+		testDanglingFeedFolder(t, url, url+"?_foreign_keys=off", "sqlite3_yarr",
+			func(rawdb *sql.DB, feedID, folderID int64) error {
+				if _, err := rawdb.Exec(`delete from folders where id = ?`, folderID); err != nil {
+					return err
+				}
+				var got *int64
+				if err := rawdb.QueryRow(`select folder_id from feeds where id = ?`, feedID).Scan(&got); err != nil {
+					return err
+				}
+				if got == nil {
+					return fmt.Errorf("expected a dangling folder id")
+				}
+				return nil
+			})
+	})
+
+	if pgImage := os.Getenv("YARR_POSTGRES_TEST_IMAGE"); pgImage != "" {
+		t.Run("postgres", func(t *testing.T) {
+			dburl, cleanup := startPostgresContainer(t, pgImage)
+			t.Cleanup(cleanup)
+			testDanglingFeedFolder(t, dburl, dburl, "postgres",
+				func(rawdb *sql.DB, feedID, folderID int64) error {
+					if _, err := rawdb.Exec(`alter table feeds drop constraint if exists feeds_folder_id_fkey`); err != nil {
+						return err
+					}
+					if _, err := rawdb.Exec(`delete from folders where id = $1`, folderID); err != nil {
+						return err
+					}
+					var got *int64
+					if err := rawdb.QueryRow(`select folder_id from feeds where id = $1`, feedID).Scan(&got); err != nil {
+						return err
+					}
+					if got == nil {
+						return fmt.Errorf("expected a dangling folder id")
+					}
+					return nil
+				})
+		})
+	}
+}
+
+func testDanglingFeedFolder(
+	t *testing.T,
+	url,
+	rawURL,
+	driver string,
+	makeDangling func(*sql.DB, int64, int64) error,
+) {
+	t.Helper()
+
+	db, err := storage.New(url)
+	if err != nil {
+		t.Fatalf("failed to init storage: %v", err)
+	}
+
+	folder := db.CreateFolder("test")
+	feed := db.CreateFeed(model.CreateFeedParams{
+		Title:    "feed",
+		FeedLink: "http://test.com/feed.xml",
+		FolderID: &folder.Id,
+	})
+	if feed == nil {
+		t.Fatal("expected feed")
+	}
+	if !db.CreateItems([]model.Item{{
+		GUID:   "item",
+		FeedId: feed.Id,
+		Title:  "item",
+		Date:   time.Now(),
+	}}) {
+		t.Fatal("failed to create item")
+	}
+
+	if err := db.Close(); err != nil {
+		t.Fatalf("failed to close storage: %v", err)
+	}
+
+	rawdb, err := sql.Open(driver, rawURL)
+	if err != nil {
+		t.Fatalf("failed to open database: %v", err)
+	}
+	if err := makeDangling(rawdb, feed.Id, folder.Id); err != nil {
+		rawdb.Close()
+		t.Fatalf("failed to leave feed folder dangling: %v", err)
+	}
+	if err := rawdb.Close(); err != nil {
+		t.Fatalf("failed to close database: %v", err)
+	}
+
+	db, err = storage.New(url)
+	if err != nil {
+		t.Fatalf("failed to reopen storage: %v", err)
+	}
+	defer db.Close()
+
+	repaired := db.GetFeed(feed.Id)
+	if repaired == nil {
+		t.Fatal("feed was deleted while repairing its folder")
+	}
+	if repaired.FolderId != nil {
+		t.Errorf("expected dangling feed to move to the top level, got folder %d", *repaired.FolderId)
+	}
+	items := db.ListItems(model.ItemFilter{FeedID: &feed.Id}, 10, false, false)
+	if len(items) != 1 {
+		t.Errorf("expected item to survive repair, got %d items", len(items))
 	}
 }
 

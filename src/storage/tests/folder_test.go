@@ -1,7 +1,9 @@
 package tests
 
 import (
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/nkanaev/yarr/src/storage"
 	"github.com/nkanaev/yarr/src/storage/model"
@@ -53,6 +55,64 @@ func TestDeleteFolder(t *testing.T) {
 		// deleting again returns true
 		if !db.DeleteFolder(folder.Id) {
 			t.Error("expected true when deleting already-deleted folder")
+		}
+	})
+}
+
+func TestDeleteFolderMovesFeedsToTopLevel(t *testing.T) {
+	dbtest(t, func(t *testing.T, db storage.Storage) {
+		folder := db.CreateFolder("test")
+		feeds := make([]*model.Feed, 0, 5)
+		items := make([]model.Item, 0, 5)
+		now := time.Now()
+
+		for i := range 5 {
+			feed := db.CreateFeed(model.CreateFeedParams{
+				Title:    "feed",
+				FeedLink: fmt.Sprintf("http://test.com/feed%d.xml", i),
+				FolderID: &folder.Id,
+			})
+			if feed == nil {
+				t.Fatal("expected feed")
+			}
+			feeds = append(feeds, feed)
+			items = append(items, model.Item{
+				GUID:   fmt.Sprintf("item%d", i),
+				FeedId: feed.Id,
+				Title:  "item",
+				Date:   now.Add(time.Duration(i) * time.Minute),
+			})
+		}
+
+		if !db.CreateItems(items) {
+			t.Fatal("failed to create items")
+		}
+		if count := db.CountItems(); count != 5 {
+			t.Fatalf("expected 5 items before deleting folder, got %d", count)
+		}
+
+		if !db.DeleteFolder(folder.Id) {
+			t.Fatal("delete failed")
+		}
+
+		for _, feed := range feeds {
+			got := db.GetFeed(feed.Id)
+			if got == nil {
+				t.Fatalf("feed %d was deleted with its folder", feed.Id)
+			}
+			if got.FolderId != nil {
+				t.Errorf("feed %d still belongs to folder %d", feed.Id, *got.FolderId)
+			}
+		}
+
+		if count := db.CountItems(); count != 5 {
+			t.Errorf("expected 5 items after deleting folder, got %d", count)
+		}
+		for _, feed := range feeds {
+			items := db.ListItems(model.ItemFilter{FeedID: &feed.Id}, 10, false, false)
+			if len(items) != 1 {
+				t.Errorf("expected 1 item for feed %d, got %d", feed.Id, len(items))
+			}
 		}
 	})
 }
