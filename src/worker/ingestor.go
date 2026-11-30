@@ -63,22 +63,37 @@ func (w *Worker) AddOPML(ctx context.Context, store storage.Storage, file io.Rea
 		return err
 	}
 
-	for _, f := range doc.Feeds {
+	seen := make(map[string]bool)
+	importFeed := func(f opml.Feed, folderID *int64) {
+		if f.FeedUrl == "" || seen[f.FeedUrl] {
+			return
+		}
+		seen[f.FeedUrl] = true
 		store.CreateFeed(model.CreateFeedParams{
 			Title:    f.Title,
 			Link:     f.SiteUrl,
 			FeedLink: f.FeedUrl,
+			FolderID: folderID,
 		})
 	}
+
+	for _, f := range doc.Feeds {
+		importFeed(f, nil)
+	}
 	for _, f := range doc.Folders {
+		feeds := f.AllFeeds()
+		pending := make([]opml.Feed, 0, len(feeds))
+		for _, ff := range feeds {
+			if ff.FeedUrl != "" && !seen[ff.FeedUrl] {
+				pending = append(pending, ff)
+			}
+		}
+		if len(pending) == 0 {
+			continue
+		}
 		folder := store.CreateFolder(f.Title)
-		for _, ff := range f.AllFeeds() {
-			store.CreateFeed(model.CreateFeedParams{
-				Title:    ff.Title,
-				Link:     ff.SiteUrl,
-				FeedLink: ff.FeedUrl,
-				FolderID: &folder.Id,
-			})
+		for _, ff := range pending {
+			importFeed(ff, &folder.Id)
 		}
 	}
 

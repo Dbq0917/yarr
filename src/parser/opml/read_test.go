@@ -130,3 +130,65 @@ func TestParseWithEncoding(t *testing.T) {
 		t.Fatal("invalid opml")
 	}
 }
+
+func TestParseTitleFallback(t *testing.T) {
+	have, err := Parse(strings.NewReader(`
+		<?xml version="1.0" encoding="UTF-8"?>
+		<opml version="1.1">
+		<body>
+			<outline type="rss" title="title-only" xmlUrl="https://foo.com/feed.xml" htmlUrl="https://foo.com/"/>
+			<outline title="folder-title-only">
+				<outline type="rss" title="nested-title-only" xmlUrl="https://bar.com/feed.xml"/>
+			</outline>
+		</body>
+		</opml>
+	`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Folder{
+		Feeds: []Feed{
+			{Title: "title-only", FeedUrl: "https://foo.com/feed.xml", SiteUrl: "https://foo.com/"},
+		},
+		Folders: []Folder{{
+			Title: "folder-title-only",
+			Feeds: []Feed{{Title: "nested-title-only", FeedUrl: "https://bar.com/feed.xml"}},
+		}},
+	}
+	if !reflect.DeepEqual(want, have) {
+		t.Logf("want: %#v", want)
+		t.Logf("have: %#v", have)
+		t.Fatal("invalid opml")
+	}
+}
+
+func TestParseSkipsFeedsWithoutUrlAndEmptyFolders(t *testing.T) {
+	have, err := Parse(strings.NewReader(`
+		<?xml version="1.0" encoding="UTF-8"?>
+		<opml version="1.1">
+		<body>
+			<outline type="rss" text="no-url"/>
+			<outline text="empty-folder">
+				<outline type="rss" text="also-no-url"/>
+			</outline>
+			<outline text="folder">
+				<outline type="rss" text="valid" xmlUrl="https://foo.com/feed.xml"/>
+			</outline>
+		</body>
+		</opml>
+	`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Folder{
+		Folders: []Folder{{
+			Title: "folder",
+			Feeds: []Feed{{Title: "valid", FeedUrl: "https://foo.com/feed.xml"}},
+		}},
+	}
+	if !reflect.DeepEqual(want, have) {
+		t.Logf("want: %#v", want)
+		t.Logf("have: %#v", have)
+		t.Fatal("invalid opml")
+	}
+}

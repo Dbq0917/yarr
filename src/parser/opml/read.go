@@ -21,21 +21,30 @@ type outline struct {
 	Outlines []outline `xml:"outline,omitempty"`
 }
 
+func (o outline) name() string {
+	if o.Title != "" {
+		return o.Title
+	}
+	return o.Title2
+}
+
 func buildFolder(title string, outlines []outline) Folder {
 	folder := Folder{Title: title}
 	for _, outline := range outlines {
 		if outline.Type == "rss" || outline.FeedUrl != "" {
+			if outline.FeedUrl == "" {
+				continue
+			}
 			folder.Feeds = append(folder.Feeds, Feed{
-				Title:   outline.Title,
+				Title:   outline.name(),
 				FeedUrl: outline.FeedUrl,
 				SiteUrl: outline.SiteUrl,
 			})
 		} else {
-			title := outline.Title
-			if title == "" {
-				title = outline.Title2
+			subfolder := buildFolder(outline.name(), outline.Outlines)
+			if len(subfolder.Feeds) == 0 && len(subfolder.Folders) == 0 {
+				continue
 			}
-			subfolder := buildFolder(title, outline.Outlines)
 			folder.Folders = append(folder.Folders, subfolder)
 		}
 	}

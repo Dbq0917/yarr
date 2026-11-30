@@ -39,6 +39,33 @@ func TestCreateFeedSameLink(t *testing.T) {
 	})
 }
 
+func TestCreateFeedSameLinkKeepsFolder(t *testing.T) {
+	dbtest(t, func(t *testing.T, db storage.Storage) {
+		folder := db.CreateFolder("folder")
+		feed := db.CreateFeed(model.CreateFeedParams{
+			Title:    "title",
+			FeedLink: "http://example.com/feed.xml",
+		})
+		if feed.FolderId != nil {
+			t.Fatalf("new feed should be top-level, got folder %d", *feed.FolderId)
+		}
+
+		again := db.CreateFeed(model.CreateFeedParams{
+			Title:    "other title",
+			FeedLink: "http://example.com/feed.xml",
+			FolderID: &folder.Id,
+		})
+		if again == nil || again.Id != feed.Id {
+			t.Fatalf("expected the existing feed %d, got %#v", feed.Id, again)
+		}
+
+		stored := db.GetFeed(feed.Id)
+		if stored.FolderId != nil {
+			t.Errorf("feed moved to folder %d; existing folder assignment must be kept", *stored.FolderId)
+		}
+	})
+}
+
 func TestReadFeed(t *testing.T) {
 	dbtest(t, func(t *testing.T, db storage.Storage) {
 		if db.GetFeed(100500) != nil {

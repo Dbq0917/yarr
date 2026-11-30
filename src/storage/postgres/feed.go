@@ -15,7 +15,7 @@ func (s *PostgresStorage) CreateFeed(params model.CreateFeedParams) *model.Feed 
 	row := s.db.QueryRow(`
 		insert into feeds (title, description, link, feed_link, folder_id)
 		values ($1, $2, $3, $4, $5)
-		on conflict (feed_link) do update set folder_id = $5
+		on conflict (feed_link) do nothing
 		returning id`,
 		title,
 		params.Description,
@@ -27,8 +27,11 @@ func (s *PostgresStorage) CreateFeed(params model.CreateFeedParams) *model.Feed 
 	var id int64
 	err := row.Scan(&id)
 	if err != nil {
-		log.Print(err)
-		return nil
+		if err != sql.ErrNoRows {
+			log.Print(err)
+			return nil
+		}
+		return s.getFeedByLink(params.FeedLink)
 	}
 	return &model.Feed{
 		Id:          id,
@@ -38,6 +41,29 @@ func (s *PostgresStorage) CreateFeed(params model.CreateFeedParams) *model.Feed 
 		FeedLink:    params.FeedLink,
 		FolderId:    params.FolderID,
 	}
+}
+
+func (s *PostgresStorage) getFeedByLink(feedLink string) *model.Feed {
+	var f model.Feed
+	err := s.db.QueryRow(`
+		select id, folder_id, title, description, link, feed_link, icon
+		from feeds where feed_link = $1
+	`, feedLink).Scan(
+		&f.Id,
+		&f.FolderId,
+		&f.Title,
+		&f.Description,
+		&f.Link,
+		&f.FeedLink,
+		&f.Icon,
+	)
+	if err != nil {
+		if err != sql.ErrNoRows {
+			log.Print(err)
+		}
+		return nil
+	}
+	return &f
 }
 
 func (s *PostgresStorage) DeleteFeed(feedId int64) bool {
