@@ -141,11 +141,11 @@ func sanitizeAttributes(baseURL string, node *html.Node) []string {
 
 		if isExternalResourceAttribute(key) {
 			if tagName == "iframe" {
-				if isValidIframeSource(baseURL, attribute.Val) {
-					value = attribute.Val
-				} else {
+				normalized, ok := normalizeIframeSource(baseURL, attribute.Val)
+				if !ok {
 					continue
 				}
+				value = normalized
 			} else if tagName == "img" && key == "src" && isValidDataAttribute(attribute.Val) {
 				value = attribute.Val
 			} else {
@@ -309,6 +309,38 @@ func isValidIframeSource(baseURL, src string) bool {
 		return true
 	}
 	return slices.Contains(whitelist, domain)
+}
+
+// normalizeIframeSource validates an iframe src and returns the value that
+// should be written back. Site-relative paths (root-relative "/..." and
+// parent-relative "../...") are resolved against baseURL first and then go
+// through the same origin/allowlist checks, so the resolved URL must stay on
+// the page's own domain. Protocol-relative ("//host") and scheme-less sources
+// keep the strict validation in isValidIframeSource.
+func normalizeIframeSource(baseURL, src string) (string, bool) {
+	if isSiteRelativePath(src) {
+		absolute := htmlutil.AbsoluteUrl(src, baseURL)
+		if absolute == "" {
+			return "", false
+		}
+		if !isValidIframeSource(baseURL, absolute) {
+			return "", false
+		}
+		return absolute, true
+	}
+	if isValidIframeSource(baseURL, src) {
+		return src, true
+	}
+	return "", false
+}
+
+func isSiteRelativePath(src string) bool {
+	// A leading "//" is a protocol-relative URL pointing at another host,
+	// not a root-relative path on the current site.
+	if strings.HasPrefix(src, "//") {
+		return false
+	}
+	return strings.HasPrefix(src, "/") || strings.HasPrefix(src, "..")
 }
 
 func isBlockedTag(tagName string) bool {

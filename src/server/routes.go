@@ -545,7 +545,10 @@ func (s *Server) handlePageCrawl(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	content = sanitizer.Sanitize(url, content)
+	// Relative URLs in the extracted page must be resolved against the final
+	// URL after redirects; otherwise a short link would make them resolve
+	// against the short-link host.
+	content = sanitizer.Sanitize(res.Request.URL.String(), content)
 	writeJSON(w, http.StatusOK, map[string]string{
 		"content": content,
 	})
